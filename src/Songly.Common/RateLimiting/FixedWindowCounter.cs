@@ -4,11 +4,11 @@ using StackExchange.Redis;
 namespace Songly.Common.RateLimiting;
 
 /// <summary>
-/// A fixed-window counter in Redis, shared by the limit per address and the limit per user. They differ only in
-/// what they key by and what they count — the window's mechanics and the behaviour when Redis is down must be
-/// identical, so they live in one place.
+/// A fixed-window counter in Redis, shared by the limit per address, the limit per user and identity's limit of
+/// login attempts per e-mail address. They differ only in what they key by and what they count — the window's
+/// mechanics and the behaviour when Redis is down must be identical, so they live in one place.
 /// </summary>
-internal sealed partial class FixedWindowCounter(IConnectionMultiplexer redis, ILogger<FixedWindowCounter> logger)
+public sealed partial class FixedWindowCounter(IConnectionMultiplexer redis, ILogger<FixedWindowCounter> logger)
 {
     /// <summary>
     /// The count in the current window, or <see langword="null"/> when Redis does not answer — and the caller
@@ -70,6 +70,22 @@ internal sealed partial class FixedWindowCounter(IConnectionMultiplexer redis, I
 
         return Math.Max(1, (long)window.TotalSeconds);
     }
+
+    /// <summary>Starts the window over — after a successful login, say. A failure only leaves the count to expire.</summary>
+    public async Task ResetAsync(string key)
+    {
+        try
+        {
+            await redis.GetDatabase().KeyDeleteAsync(key);
+        }
+        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        {
+            LogResetFailed(exception.GetType().Name);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not reset a rate limit counter ({Error})")]
+    private partial void LogResetFailed(string error);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Rate limiting disabled for this request — Redis is not answering ({Error})")]
     private partial void LogFailOpen(string error);

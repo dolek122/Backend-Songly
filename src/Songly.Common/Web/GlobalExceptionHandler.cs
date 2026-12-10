@@ -31,6 +31,11 @@ internal sealed partial class GlobalExceptionHandler(ILogger<GlobalExceptionHand
             _ => Unexpected(context, exception),
         };
 
+        if (exception is ApiException { RetryAfterSeconds: { } retryAfter })
+        {
+            context.Response.Headers.RetryAfter = retryAfter.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         await ApiErrorWriter.WriteAsync(context, status, code, message);
         return true;
     }

@@ -28,13 +28,16 @@ namespace Songly.Notification.Push;
 /// moderator's. A phone's lock screen is the push channel in its purest form.
 /// </para>
 /// <para>
-/// Sent in the request that made the notification, after its save, like the mail. One failing device does not
-/// stop the others, and no failure reaches the caller: the inbox has the notification already.
+/// Sent from <see cref="PushQueue"/>, outside the request that made the notification (original ADR 0051). One
+/// failing device does not stop the others, and no failure goes further: the inbox has the notification already.
 /// </para>
 /// </remarks>
 internal sealed partial class PushNotifier
 {
     public const string MeterName = "Songly.Notification.Push";
+
+    /// <summary>songly.push.deliveries{outcome}: sent, failed, invalid-token, skipped-blocked, skipped-suspended, and dropped by <see cref="PushQueue"/>.</summary>
+    public const string DeliveriesMetric = "songly.push.deliveries";
 
     private const string AppName = "Songly";
 
@@ -65,8 +68,7 @@ internal sealed partial class PushNotifier
         _communities = communities;
         _logger = logger;
 
-        // songly.push.deliveries{outcome}: sent, failed, invalid-token, skipped-blocked, skipped-suspended.
-        _deliveries = meterFactory.Create(MeterName).CreateCounter<long>("songly.push.deliveries");
+        _deliveries = meterFactory.Create(MeterName).CreateCounter<long>(DeliveriesMetric);
     }
 
     public async Task NotifyAsync(UserNotification notification, CancellationToken cancellationToken)

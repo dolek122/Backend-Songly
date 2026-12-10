@@ -39,6 +39,9 @@ internal sealed class IdentityMetrics
 
     public void LoginFailed() => _logins.Add(1, Outcome("failure"));
 
+    /// <summary>An attempt over the limit per address (original ADR 0051) — refused before the password is checked.</summary>
+    public void LoginThrottled() => _logins.Add(1, Outcome("throttled"));
+
     public void Refresh(RefreshOutcome outcome) => _refreshes.Add(1, Outcome(outcome.ToString().ToLowerInvariant()));
 
     /// <summary>

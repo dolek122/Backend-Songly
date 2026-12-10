@@ -148,6 +148,13 @@ public sealed class SonglyApiFactory : WebApplicationFactory<Program>, IAsyncLif
         // the limits turn them on in an instance of their own.
         builder.UseSetting("Songly:Security:RateLimit:Enabled", "false");
         builder.UseSetting("Songly:Security:UserRateLimit:Enabled", "false");
+
+        // The login limit per address keeps its window in the Redis every test shares, and some tests log in to
+        // fixed, made-up addresses: a high limit here, a small one in the limit's own tests.
+        builder.UseSetting("Songly:Security:Login:AccountLimit", "1000");
+
+        // Pushes inline, so that a test sees the push right after its request; the queue has a test of its own.
+        builder.UseSetting("Songly:Notification:Push:AsyncDelivery", "false");
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<IModule, ProbeModule>();

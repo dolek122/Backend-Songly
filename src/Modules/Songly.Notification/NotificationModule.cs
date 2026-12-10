@@ -81,6 +81,9 @@ public sealed class NotificationModule : IModule
             .ValidateOnStart();
         services.AddScoped<PushDeviceService>();
         services.AddScoped<PushNotifier>();
+        services.AddScoped<PushDelivery>();
+        services.AddSingleton<PushQueue>();
+        services.AddHostedService(provider => provider.GetRequiredService<PushQueue>());
         services.AddScoped<IDomainEventHandler<UserSessionsRevoked>, UnpinDevicesOnSessionsRevoked>();
 
         services.AddScoped<IDomainEventHandler<UserAccountDeletionRequested>, DeleteNotificationsOnAccountDeletion>();

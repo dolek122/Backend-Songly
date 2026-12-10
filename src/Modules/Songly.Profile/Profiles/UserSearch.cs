@@ -49,7 +49,8 @@ internal sealed class UserSearch(ProfileDbContext db, ISuspendedAccounts suspend
         return await db.Profiles
             .AsNoTracking()
             .Where(profile => EF.Functions.ILike(profile.DisplayName, pattern, LikeEscape) && !excluded.Contains(profile.UserId))
-            .OrderBy(profile => profile.DisplayName)
+            // Case-insensitive, then by id so that pages never overlap (original ADR 0051).
+            .OrderBy(profile => profile.DisplayName.ToLower())
             .ThenBy(profile => profile.UserId)
             .ToPageAsync(page, profile => new UserSearchResponse(profile.UserId, profile.DisplayName, avatars.UrlOf(profile)), cancellationToken);
     }
