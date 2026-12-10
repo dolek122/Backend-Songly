@@ -20,9 +20,16 @@ internal sealed class NowPlayingOptions
     public TimeSpan OAuthStateTtl { get; set; } = TimeSpan.FromMinutes(10);
 
     /// <summary>
+    /// How long the ticket the app finishes the connection with waits (original ADR 0050). The app uses it as
+    /// soon as the link opens, so a short window is enough — the authorization code under it is short-lived
+    /// anyway (RFC 6749 recommends ten minutes at most).
+    /// </summary>
+    public TimeSpan OAuthTicketTtl { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
     /// Where the callback sends the browser once OAuth is over (original ADR 0038). The result is
-    /// appended as <c>result</c> (and <c>code</c> on an error), so the address must not have parameters
-    /// of those names.
+    /// appended as <c>result</c> (with <c>ticket</c> on success, original ADR 0050, and <c>code</c> on an
+    /// error), so the address must not have parameters of those names.
     /// </summary>
     public string ConnectResultUrl { get; set; } = "songly://now-playing/spotify";
 

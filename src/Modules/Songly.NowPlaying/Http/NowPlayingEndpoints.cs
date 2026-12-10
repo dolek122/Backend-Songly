@@ -27,10 +27,11 @@ internal static class NowPlayingEndpoints
             new ConnectResponse(await connections.BeginAsync(user.GetUserId())));
 
         // Public: the browser comes back here from Spotify's redirect without our token; the one-time
-        // state says who it is. Every result, errors included, ends in a redirect to the app (original
-        // ADR 0038) — on the other side is a browser, not an API client, so a JSON error would be a dead
-        // end for the user and a 204 a blank page. The only exception is a missing state: then this is
-        // no return from the provider. The redirect carries no secret, so a hijacked scheme gains nothing.
+        // state says which connection it is. Every result, errors included, ends in a redirect to the app
+        // (original ADR 0038) — on the other side is a browser, not an API client, so a JSON error would be
+        // a dead end for the user and a 204 a blank page. The only exception is a missing state: then this
+        // is no return from the provider. Success does not connect the account yet (original ADR 0050): the
+        // redirect carries a ticket the app finishes the connection with.
         nowPlaying.MapGet("/spotify/callback", async (string? state, string? code, string? error, ProviderConnections connections, IOptions<NowPlayingOptions> options, CancellationToken cancellationToken) =>
         {
             if (string.IsNullOrEmpty(state))
@@ -42,20 +43,33 @@ internal static class NowPlayingEndpoints
             {
                 // Refusing consent is a result of its own, not a failure.
                 await connections.AbandonAsync(state);
-                return BackToApp(options.Value, error == "access_denied" ? "denied" : "error", error == "access_denied" ? null : "MUSIC_PROVIDER_ERROR");
+                return error == "access_denied"
+                    ? BackToApp(options.Value, "denied")
+                    : BackToApp(options.Value, "error", ("code", "MUSIC_PROVIDER_ERROR"));
             }
 
+            string ticket;
             try
             {
-                await connections.CompleteAsync(state, code, cancellationToken);
+                ticket = await connections.AcceptAuthorizationAsync(state, code);
             }
             catch (ApiException exception)
             {
-                return BackToApp(options.Value, "error", exception.Code);
+                return BackToApp(options.Value, "error", ("code", exception.Code));
             }
 
-            return BackToApp(options.Value, "connected", errorCode: null);
+            return BackToApp(options.Value, "authorized", ("ticket", ticket));
         }).AllowAnonymous();
+
+        // The second step (original ADR 0050), called by the app once the browser is back. Only here does the
+        // code from Spotify turn into tokens, and only when the account asking is the one that started the
+        // connection — otherwise a link sent to someone would attach their Spotify to the sender's account.
+        // The code's errors come back as ordinary API answers: INVALID_AUTHORIZATION_CODE, MUSIC_PROVIDER_ERROR.
+        nowPlaying.MapPost("/spotify/connect/complete", async Task<NoContent> (CompleteConnectRequest request, ClaimsPrincipal user, ProviderConnections connections, CancellationToken cancellationToken) =>
+        {
+            await connections.CompleteAsync(user.GetUserId(), request.Ticket!, cancellationToken);
+            return TypedResults.NoContent();
+        });
 
         nowPlaying.MapDelete("/spotify", async Task<NoContent> (ClaimsPrincipal user, ProviderConnections connections, CancellationToken cancellationToken) =>
         {
@@ -126,9 +140,9 @@ internal static class NowPlayingEndpoints
         });
     }
 
-    private static RedirectHttpResult BackToApp(NowPlayingOptions options, string result, string? errorCode)
+    private static RedirectHttpResult BackToApp(NowPlayingOptions options, string result, (string Name, string Value)? parameter = null)
     {
         var location = QueryHelpers.AddQueryString(options.ConnectResultUrl, "result", result);
-        return TypedResults.Redirect(errorCode is null ? location : QueryHelpers.AddQueryString(location, "code", errorCode));
+        return TypedResults.Redirect(parameter is { } extra ? QueryHelpers.AddQueryString(location, extra.Name, extra.Value) : location);
     }
 }

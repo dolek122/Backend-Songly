@@ -189,7 +189,8 @@ public sealed class NowPlayingPollerTests : IAsyncLifetime
         var authorize = (await (await _client.PostJsonAsync("/api/v1/now-playing/spotify/connect", new { }, user.Token)).ReadJsonAsync()).GetProperty("authorizeUrl").GetString()!;
         var state = QueryHelpers.ParseQuery(new Uri(authorize).Query)["state"];
         using var callback = await _client.GetAsync($"/api/v1/now-playing/spotify/callback?code=auth-code&state={state}", accessToken: null);
-        Assert.Equal("songly://now-playing/spotify?result=connected", callback.Headers.Location?.ToString());
+        var ticket = QueryHelpers.ParseQuery(callback.Headers.Location!.Query)["ticket"].ToString();
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.PostJsonAsync("/api/v1/now-playing/spotify/connect/complete", new { ticket }, user.Token)).StatusCode);
     }
 
     private static async Task WaitUntilAsync(Func<Task<bool>> condition)

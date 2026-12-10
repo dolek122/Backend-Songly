@@ -22,6 +22,17 @@ internal sealed record ManualNowPlayingRequest
 /// <summary>Where to send the user's browser to give consent at the provider.</summary>
 internal sealed record ConnectResponse(string AuthorizeUrl);
 
+/// <summary>
+/// The ticket from <c>songly://now-playing/spotify?result=authorized</c> (original ADR 0050): one-time, valid
+/// for minutes, and only for the account that started the connection.
+/// </summary>
+internal sealed record CompleteConnectRequest
+{
+    [NotBlank]
+    [Size(0, 100)]
+    public string? Ticket { get; init; }
+}
+
 internal sealed record UpdateNowPlayingSettingsRequest
 {
     [NotNull]

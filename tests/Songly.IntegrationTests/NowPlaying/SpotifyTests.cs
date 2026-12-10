@@ -13,7 +13,8 @@ namespace Songly.IntegrationTests.NowPlaying;
 /// <summary>
 /// Connecting Spotify through OAuth and reading the status from it, against a fake Spotify. Ported
 /// from the original <c>SpotifyErrorHandlingIntegrationTest</c>, <c>SpotifyClientTest</c>,
-/// <c>SpotifyProviderTest</c> and the OAuth scenarios of <c>NowPlayingIntegrationTest</c>.
+/// <c>SpotifyProviderTest</c> and the OAuth scenarios of <c>NowPlayingIntegrationTest</c>, with the two-step
+/// connection of original ADR 0050: the callback hands out a ticket, the app finishes the connection with it.
 /// </summary>
 public sealed class SpotifyTests : IDisposable
 {
@@ -52,9 +53,9 @@ public sealed class SpotifyTests : IDisposable
         Assert.True(query["state"].ToString().Length >= 32);
     }
 
-    /// <summary>The whole round trip: the callback exchanges the code with Basic auth and a form, and keeps the tokens only encrypted.</summary>
+    /// <summary>The whole round trip: finishing the connection exchanges the code with Basic auth and a form, and keeps the tokens only encrypted.</summary>
     [Fact]
-    public async Task The_callback_connects_the_account_and_keeps_the_tokens_encrypted()
+    public async Task Finishing_the_connection_keeps_the_tokens_encrypted()
     {
         var user = await ConnectAsync("spotify-tokens");
 
@@ -150,7 +151,8 @@ public sealed class SpotifyTests : IDisposable
         var user = await _factory.CreateLoggedInUserAsync(_client, "spotify-late-connect");
         Assert.Equal(HttpStatusCode.NoContent, (await _client.GetAsync("/api/v1/now-playing/me", user.Token)).StatusCode);
 
-        Assert.Equal("songly://now-playing/spotify?result=connected", await CallbackAsync($"code=auth-code&state={StateOf(await AuthorizeUrlAsync(user))}"));
+        var ticket = TicketOf(await CallbackAsync($"code=auth-code&state={StateOf(await AuthorizeUrlAsync(user))}"));
+        Assert.Equal(HttpStatusCode.NoContent, (await CompleteAsync(user, ticket)).StatusCode);
         _spotify.Api = () => FakeSpotify.Playing("Utwór", "Artysta", "Album", "https://i.scdn.co/x");
 
         Assert.Equal("Utwór", (await (await _client.GetAsync("/api/v1/now-playing/me", user.Token)).ReadJsonAsync()).GetProperty("title").GetString());
@@ -218,25 +220,112 @@ public sealed class SpotifyTests : IDisposable
         Assert.Equal("Bearer fresh-access", _spotify.Requests.Last().Authorization);
     }
 
+    /// <summary>
+    /// The code is exchanged only when the app finishes, so its errors come back as ordinary API answers to the
+    /// app — not through the browser's redirect.
+    /// </summary>
     [Fact]
-    public async Task A_stale_authorization_code_returns_to_the_app_with_its_error()
+    public async Task A_stale_authorization_code_is_a_bad_request_when_finishing()
     {
         var user = await _factory.CreateLoggedInUserAsync(_client, "spotify-stale-code");
-        var state = StateOf(await AuthorizeUrlAsync(user));
+        var ticket = TicketOf(await CallbackAsync($"code=stale&state={StateOf(await AuthorizeUrlAsync(user))}"));
         _spotify.Token = () => FakeSpotify.Json(HttpStatusCode.BadRequest, """{"error":"invalid_grant","error_description":"Invalid authorization code"}""");
 
-        Assert.Equal("songly://now-playing/spotify?result=error&code=INVALID_AUTHORIZATION_CODE", await CallbackAsync($"code=stale&state={state}"));
+        await (await CompleteAsync(user, ticket)).ReadErrorAsync(HttpStatusCode.BadRequest, "INVALID_AUTHORIZATION_CODE");
         Assert.False(await LinkedAsync(user));
     }
 
     [Fact]
-    public async Task A_provider_outage_during_the_exchange_returns_to_the_app()
+    public async Task A_provider_outage_during_the_exchange_is_a_bad_gateway_when_finishing()
     {
         var user = await _factory.CreateLoggedInUserAsync(_client, "spotify-exchange-outage");
-        var state = StateOf(await AuthorizeUrlAsync(user));
+        var ticket = TicketOf(await CallbackAsync($"code=auth-code&state={StateOf(await AuthorizeUrlAsync(user))}"));
         _spotify.Token = () => FakeSpotify.Json(HttpStatusCode.ServiceUnavailable, "{}");
 
-        Assert.Equal("songly://now-playing/spotify?result=error&code=MUSIC_PROVIDER_ERROR", await CallbackAsync($"code=auth-code&state={state}"));
+        await (await CompleteAsync(user, ticket)).ReadErrorAsync(HttpStatusCode.BadGateway, "MUSIC_PROVIDER_ERROR");
+        Assert.False(await LinkedAsync(user));
+    }
+
+    /// <summary>
+    /// The point of original ADR 0050. The sender starts a connection on their own account and sends the
+    /// authorize URL to the victim, whose browser comes back with the victim's code. Before, the callback then
+    /// attached the victim's Spotify to the sender's account, which went on reading what the victim listens to.
+    /// </summary>
+    [Fact]
+    public async Task A_link_sent_by_another_account_attaches_nothing()
+    {
+        var sender = await _factory.CreateLoggedInUserAsync(_client, "spotify-csrf-sender");
+        var victim = await _factory.CreateLoggedInUserAsync(_client, "spotify-csrf-victim");
+        var sendersState = StateOf(await AuthorizeUrlAsync(sender));
+
+        // The callback itself attaches nothing to anyone.
+        var ticket = TicketOf(await CallbackAsync($"code=victims-code&state={sendersState}"));
+        Assert.False(await LinkedAsync(sender));
+
+        // The ticket lands in the victim's app, signed in to the victim's account.
+        await (await CompleteAsync(victim, ticket)).ReadErrorAsync(HttpStatusCode.BadRequest, "INVALID_CONNECT_TICKET");
+
+        // The sender knows only the state, and a state is no ticket. The ticket died with the first attempt, so
+        // even intercepted it no longer works.
+        await (await CompleteAsync(sender, sendersState)).ReadErrorAsync(HttpStatusCode.BadRequest, "INVALID_CONNECT_TICKET");
+        await (await CompleteAsync(sender, ticket)).ReadErrorAsync(HttpStatusCode.BadRequest, "INVALID_CONNECT_TICKET");
+
+        Assert.False(await LinkedAsync(sender));
+        Assert.False(await LinkedAsync(victim));
+        Assert.DoesNotContain(_spotify.Requests, r => r.Path == "/api/token");
+    }
+
+    /// <summary>
+    /// Why the ticket is not the state (original ADR 0050): the sender of the link knows the state. Had the
+    /// callback put the code under it, the sender would finish the connection first, with their own token, and
+    /// get the victim's Spotify all the same.
+    /// </summary>
+    [Fact]
+    public async Task The_state_the_sender_knows_cannot_finish_the_connection()
+    {
+        var sender = await _factory.CreateLoggedInUserAsync(_client, "spotify-state-sender");
+        var sendersState = StateOf(await AuthorizeUrlAsync(sender));
+        TicketOf(await CallbackAsync($"code=victims-code&state={sendersState}"));
+
+        await (await CompleteAsync(sender, sendersState)).ReadErrorAsync(HttpStatusCode.BadRequest, "INVALID_CONNECT_TICKET");
+
+        Assert.False(await LinkedAsync(sender));
+        Assert.DoesNotContain(_spotify.Requests, r => r.Path == "/api/token");
+    }
+
+    [Fact]
+    public async Task A_ticket_works_once()
+    {
+        var user = await ConnectAsync("spotify-ticket-once");
+        var ticket = TicketOf(await CallbackAsync($"code=second-code&state={StateOf(await AuthorizeUrlAsync(user))}"));
+        Assert.Equal(HttpStatusCode.NoContent, (await CompleteAsync(user, ticket)).StatusCode);
+
+        await (await CompleteAsync(user, ticket)).ReadErrorAsync(HttpStatusCode.BadRequest, "INVALID_CONNECT_TICKET");
+    }
+
+    /// <summary>The ticket expires; an expired one reads like any other bad ticket — connect again.</summary>
+    [Fact]
+    public async Task An_expired_ticket_is_refused()
+    {
+        using var app = _spotify.Attach(_factory, ("Songly:NowPlaying:OAuthTicketTtl", "00:00:01"));
+        using var client = app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var user = await _factory.CreateLoggedInUserAsync(client, "spotify-ticket-expired");
+        var authorizeUrl = (await (await client.PostJsonAsync("/api/v1/now-playing/spotify/connect", new { }, user.Token)).ReadJsonAsync()).GetProperty("authorizeUrl").GetString()!;
+        using var callback = await client.GetAsync($"/api/v1/now-playing/spotify/callback?code=auth-code&state={StateOf(authorizeUrl)}", accessToken: null);
+        var ticket = TicketOf(callback.Headers.Location!.ToString());
+
+        await Task.Delay(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+
+        await (await client.PostJsonAsync("/api/v1/now-playing/spotify/connect/complete", new { ticket }, user.Token)).ReadErrorAsync(HttpStatusCode.BadRequest, "INVALID_CONNECT_TICKET");
+        Assert.False(await LinkedAsync(user));
+    }
+
+    [Fact]
+    public async Task A_blank_ticket_is_a_validation_error()
+    {
+        var user = await _factory.CreateLoggedInUserAsync(_client, "spotify-ticket-blank");
+
+        await (await CompleteAsync(user, "")).ReadErrorAsync(HttpStatusCode.BadRequest, "VALIDATION_ERROR");
     }
 
     /// <summary>On the other side of the callback is a browser, not an API client: an error goes back to the app, not to a page of JSON.</summary>
@@ -252,7 +341,7 @@ public sealed class SpotifyTests : IDisposable
     {
         var user = await _factory.CreateLoggedInUserAsync(_client, "spotify-replay");
         var state = StateOf(await AuthorizeUrlAsync(user));
-        Assert.Equal("songly://now-playing/spotify?result=connected", await CallbackAsync($"code=auth-code&state={state}"));
+        TicketOf(await CallbackAsync($"code=auth-code&state={state}"));
 
         Assert.Equal("songly://now-playing/spotify?result=error&code=INVALID_OAUTH_STATE", await CallbackAsync($"code=auth-code&state={state}"));
     }
@@ -348,17 +437,31 @@ public sealed class SpotifyTests : IDisposable
     public async Task Connecting_and_disconnecting_require_authentication()
     {
         Assert.Equal(HttpStatusCode.Unauthorized, (await _client.PostJsonAsync("/api/v1/now-playing/spotify/connect", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _client.PostJsonAsync("/api/v1/now-playing/spotify/connect/complete", new { ticket = "x" })).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await _client.DeleteAsync("/api/v1/now-playing/spotify", accessToken: null)).StatusCode);
     }
 
-    /// <summary>Registration and the full OAuth round trip through the public callback.</summary>
+    /// <summary>Registration and the full OAuth round trip: the public callback, then finishing in the app.</summary>
     private async Task<LoggedInUser> ConnectAsync(string prefix)
     {
         var user = await _factory.CreateLoggedInUserAsync(_client, prefix);
-        var state = StateOf(await AuthorizeUrlAsync(user));
-        Assert.Equal("songly://now-playing/spotify?result=connected", await CallbackAsync($"code=auth-code&state={state}"));
+        var ticket = TicketOf(await CallbackAsync($"code=auth-code&state={StateOf(await AuthorizeUrlAsync(user))}"));
+
+        // The return from the browser alone attaches nothing (original ADR 0050).
+        Assert.False(await LinkedAsync(user));
+        Assert.Equal(HttpStatusCode.NoContent, (await CompleteAsync(user, ticket)).StatusCode);
         Assert.True(await LinkedAsync(user));
         return user;
+    }
+
+    private Task<HttpResponseMessage> CompleteAsync(LoggedInUser user, string ticket) =>
+        _client.PostJsonAsync("/api/v1/now-playing/spotify/connect/complete", new { ticket }, user.Token);
+
+    /// <summary>The ticket from a successful callback's redirect to the app.</summary>
+    private static string TicketOf(string location)
+    {
+        Assert.StartsWith("songly://now-playing/spotify?result=authorized&ticket=", location, StringComparison.Ordinal);
+        return QueryHelpers.ParseQuery(new Uri(location).Query)["ticket"].ToString();
     }
 
     private async Task<string> AuthorizeUrlAsync(LoggedInUser user) =>
