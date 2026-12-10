@@ -9,7 +9,9 @@ concern per change).
 
 ## Source of truth
 
-- **Behaviour:** the original repository — its `CLAUDE.md` (in Polish) and `docs/adr/` (49 ADRs).
+- **Behaviour:** the original repository — its `CLAUDE.md` (in Polish) and `docs/adr/` (52 ADRs).
+  Its latest commit removed the `.md` files from the repository, so read them from the history:
+  `git show 9e95252:docs/adr/` (the last commit that has them).
   Before porting a module, read the original module's code, the ADRs it references and its tests.
   The behaviour is full of deliberate, non-obvious decisions (privacy, moderation, anti-abuse);
   porting the code without the reasoning is how they get lost.
@@ -73,7 +75,7 @@ The repo uses Microsoft.Testing.Platform (`global.json`). Filter with
 - Time comes from the injected `TimeProvider`, never `DateTime.UtcNow`, so tests can control it.
 - Logs: never log e-mail addresses, request bodies, passwords or tokens. Identify users by id.
 - Migrations: never edit an applied script (DbUp keeps no checksums, ADR 0003). New changes are
-  new scripts, `V34__...` onwards, in plain SQL.
+  new scripts, `V35__...` onwards, in plain SQL.
 - Endpoints are **closed by default**: the fallback policy requires the `USER` role. Public
   endpoints say `.AllowAnonymous()`; everything under `/api/v1/admin` is admin-only by path
   (ADR 0004). An admin endpoint the original placed elsewhere (the analytics summary) says
@@ -95,6 +97,9 @@ The repo uses Microsoft.Testing.Platform (`global.json`). Filter with
   (ADR 0010). Upload the new file before the save, delete the old one after it.
 - "At most once per interval" goes through `IIntervalGate` (Redis, fail-open). Never make a
   request depend on Redis being up.
+- A decision that checks a row's state and then changes it (a ban, a suspension, an appeal) reads the row
+  with `.ForNoKeyUpdate()` inside a transaction, and publishes its events after the commit (ADR 0016). A
+  plain read lets requests sent at once all decide; a locked read outside a transaction throws.
 - Rate limits (ADR 0014) are middleware: per client address on the public paths (a new anonymous
   endpoint that sends mail or checks a secret belongs in `RateLimitOptions.DefaultProtectedPaths`),
   per user on every write under `/api` by default. They are off in the shared test instance; a

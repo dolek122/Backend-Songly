@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Songly.Common.Events;
 using Songly.Common.Paging;
+using Songly.Common.Persistence;
 using Songly.Community.Contracts;
 using Songly.Community.Domain;
 using Songly.Community.Http;
@@ -54,7 +55,7 @@ internal sealed class BanService(CommunityDbContext db, CommunityService communi
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.Members.Where(m => m.CommunityId == communityId && m.UserId == targetUserId).ExecuteDeleteAsync(cancellationToken);
-        var existing = await db.Bans.SingleOrDefaultAsync(b => b.CommunityId == communityId && b.UserId == targetUserId, cancellationToken);
+        var existing = await LockedBanAsync(communityId, targetUserId, cancellationToken);
         var banned = existing is null || !existing.IsActiveAt(now);
         if (existing is null)
         {
@@ -86,8 +87,10 @@ internal sealed class BanService(CommunityDbContext db, CommunityService communi
         await communities.RequireAsync(communityId, cancellationToken);
         await RequireModeratorAsync(communityId, requesterId, cancellationToken);
         var now = time.GetUtcNow();
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var active = await ActiveBanAsync(communityId, targetUserId, cancellationToken);
         var deleted = await db.Bans.Where(b => b.CommunityId == communityId && b.UserId == targetUserId).ExecuteDeleteAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         if (active is null || deleted == 0)
         {
             return;
@@ -139,6 +142,7 @@ internal sealed class BanService(CommunityDbContext db, CommunityService communi
     public async Task AppealAsync(Guid communityId, Guid userId, string text, CancellationToken cancellationToken)
     {
         await communities.RequireAsync(communityId, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var ban = await ActiveBanAsync(communityId, userId, cancellationToken) ?? throw new NoBanToAppealException();
         if (ban.AppealStatus is not null)
         {
@@ -148,6 +152,7 @@ internal sealed class BanService(CommunityDbContext db, CommunityService communi
         var now = time.GetUtcNow();
         ban.SubmitAppeal(text, now);
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         await events.PublishAsync(new CommunityBanAppealSubmitted(communityId, userId, now), cancellationToken);
     }
 
@@ -156,6 +161,7 @@ internal sealed class BanService(CommunityDbContext db, CommunityService communi
     {
         await communities.RequireAsync(communityId, cancellationToken);
         await RequireModeratorAsync(communityId, requesterId, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var ban = await ActiveBanAsync(communityId, targetUserId, cancellationToken);
         if (ban?.AppealStatus != BanAppealStatus.Pending)
         {
@@ -164,6 +170,7 @@ internal sealed class BanService(CommunityDbContext db, CommunityService communi
 
         ban.RejectAppeal();
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         await events.PublishAsync(new CommunityBanAppealRejected(communityId, targetUserId, requesterId, time.GetUtcNow()), cancellationToken);
     }
 
@@ -176,6 +183,7 @@ internal sealed class BanService(CommunityDbContext db, CommunityService communi
     public async Task EscalateAppealAsync(Guid communityId, Guid userId, CancellationToken cancellationToken)
     {
         await communities.RequireAsync(communityId, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var ban = await ActiveBanAsync(communityId, userId, cancellationToken) ?? throw new NoBanToAppealException();
         if (ban.AppealStatus != BanAppealStatus.Rejected)
         {
@@ -185,6 +193,7 @@ internal sealed class BanService(CommunityDbContext db, CommunityService communi
         var now = time.GetUtcNow();
         ban.EscalateAppeal(now);
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         await events.PublishAsync(new CommunityBanAppealEscalated(communityId, userId, now), cancellationToken);
     }
 
@@ -216,9 +225,11 @@ internal sealed class BanService(CommunityDbContext db, CommunityService communi
     public async Task OverturnAsync(Guid communityId, Guid targetUserId, Guid adminId, CancellationToken cancellationToken)
     {
         await communities.RequireAsync(communityId, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var ban = await EscalatedBanAsync(communityId, targetUserId, cancellationToken);
         db.Bans.Remove(ban);
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         var now = time.GetUtcNow();
         await events.PublishAsync(new CommunityBanEscalationAccepted(communityId, targetUserId, adminId, now), cancellationToken);
         await events.PublishAsync(new CommunityBanLifted(communityId, targetUserId, adminId, now), cancellationToken);
@@ -228,9 +239,11 @@ internal sealed class BanService(CommunityDbContext db, CommunityService communi
     public async Task RejectEscalationAsync(Guid communityId, Guid targetUserId, Guid adminId, CancellationToken cancellationToken)
     {
         await communities.RequireAsync(communityId, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var ban = await EscalatedBanAsync(communityId, targetUserId, cancellationToken);
         ban.RejectEscalation();
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         await events.PublishAsync(new CommunityBanEscalationRejected(communityId, targetUserId, adminId, time.GetUtcNow()), cancellationToken);
     }
 
@@ -242,9 +255,18 @@ internal sealed class BanService(CommunityDbContext db, CommunityService communi
 
     private async Task<CommunityBan?> ActiveBanAsync(Guid communityId, Guid userId, CancellationToken cancellationToken)
     {
-        var ban = await db.Bans.SingleOrDefaultAsync(b => b.CommunityId == communityId && b.UserId == userId, cancellationToken);
+        var ban = await LockedBanAsync(communityId, userId, cancellationToken);
         return ban is not null && ban.IsActiveAt(time.GetUtcNow()) ? ban : null;
     }
+
+    /// <summary>
+    /// The ban row, locked until the transaction ends (original ADR 0052). Every decision here checks the ban's
+    /// state, changes it and publishes an event; without the lock requests sent at once all saw the same starting
+    /// state and each published its own — three appeals at once gave two accepted and two notifications for the
+    /// moderators. With it the second waits and answers as a second click would.
+    /// </summary>
+    private Task<CommunityBan?> LockedBanAsync(Guid communityId, Guid userId, CancellationToken cancellationToken) =>
+        db.Bans.Where(b => b.CommunityId == communityId && b.UserId == userId).ForNoKeyUpdate().SingleOrDefaultAsync(cancellationToken);
 
     private async Task RequireModeratorAsync(Guid communityId, Guid requesterId, CancellationToken cancellationToken)
     {

@@ -92,6 +92,30 @@ internal sealed class StreamHub
         }
     }
 
+    /// <summary>
+    /// Ends every stream of the user on this instance — after the account was deleted (original ADR 0052). The
+    /// stream would carry nothing any more, the friendships go with the account, but it held the connection and
+    /// a place in the limit until its timeout, up to 30 minutes.
+    /// </summary>
+    public void CloseAll(Guid userId)
+    {
+        List<StreamConnection> closed;
+        lock (_gate)
+        {
+            if (!_streams.Remove(userId, out var connections))
+            {
+                return;
+            }
+
+            closed = [.. connections];
+        }
+
+        foreach (var connection in closed)
+        {
+            connection.Close();
+        }
+    }
+
     /// <summary>An event to every open stream of the user; nothing when there is none.</summary>
     public void Push(Guid userId, string frame)
     {

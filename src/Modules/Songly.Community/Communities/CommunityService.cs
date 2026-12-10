@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Songly.Common.Events;
 using Songly.Common.Paging;
 using Songly.Common.Persistence;
@@ -28,7 +29,7 @@ internal sealed class CommunityService(CommunityDbContext db, IProfileDirectory 
 
         // Saved first: the membership row references the community, and EF Core does not know that
         // (no navigation is mapped), so it would not order the inserts.
-        await db.SaveChangesAsync(cancellationToken);
+        await SaveRespectingUniqueNameAsync(cancellationToken);
         db.Members.Add(new CommunityMember(community.Id, ownerId, CommunityRole.Owner, now));
         await db.SaveChangesAsync(cancellationToken);
         return await ToResponseAsync(community, ownerId, cancellationToken);
@@ -45,8 +46,25 @@ internal sealed class CommunityService(CommunityDbContext db, IProfileDirectory 
         }
 
         community.Update(request.Name!, request.Description);
-        await db.SaveChangesAsync(cancellationToken);
+        await SaveRespectingUniqueNameAsync(cancellationToken);
         return await ToResponseAsync(community, requesterId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Checking the name before the save is not enough for two requests at once: neither sees the other's row
+    /// yet. The index on <c>lower(name)</c> decides (V34, original ADR 0052), and this turns its violation into
+    /// the error the second person clicking after the first would get, rather than a generic 409.
+    /// </summary>
+    private async Task SaveRespectingUniqueNameAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is PostgresException { ConstraintName: "uq_communities_name_lower" })
+        {
+            throw new CommunityNameTakenException();
+        }
     }
 
     /// <summary>The memberships go with it (<c>ON DELETE CASCADE</c> inside this module's own tables).</summary>

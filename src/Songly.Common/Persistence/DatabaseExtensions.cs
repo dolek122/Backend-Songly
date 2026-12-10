@@ -33,7 +33,8 @@ public static class DatabaseExtensions
     {
         services.AddDbContext<TContext>((provider, options) => options
             .UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>())
-            .UseSnakeCaseNamingConvention());
+            .UseSnakeCaseNamingConvention()
+            .AddInterceptors(RowLockInterceptor.Instance));
         return services;
     }
 

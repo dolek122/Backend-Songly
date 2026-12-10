@@ -63,6 +63,16 @@ internal static class AuthenticationSetup
 
         var status = await context.HttpContext.RequestServices.GetRequiredService<AccountStatusService>()
             .StatusOfAsync(userId, context.HttpContext.RequestAborted);
+        if (status is null)
+        {
+            // A token of an account that no longer exists (original ADR 0052). It used to read as an
+            // ordinary account, on the assumption that the modules would find none of its data — but they
+            // did not need to: the feed, the search, a manual status and a new stream read others' data or
+            // write new rows, and all worked until the token expired, up to 15 minutes. Free to check: the
+            // query runs on every request anyway.
+            context.Fail("The account no longer exists");
+            return;
+        }
 
         foreach (var role in RolesOf(status))
         {

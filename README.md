@@ -17,7 +17,7 @@ does; this repository documents *how* it is done in .NET ([ADR 0001](docs/adr/00
 | Module | Responsibility | Status |
 |---|---|---|
 | Common | Error format, request correlation, JSON conventions, validation, paging, e-mail channel, Redis interval gates, domain events, cross-module transactions with work after the commit, object storage, image metadata removal, push channel, rate limiting (per client address on the public paths, per user on writes, Redis windows shared by every instance, the real address behind a proxy) | ✅ |
-| Migrations | Schema (33 original migrations) | ✅ |
+| Migrations | Schema (34 original migrations) | ✅ |
 | Identity | Registration with e-mail verification, login, JWT + rotated refresh tokens with theft detection, password change and reset, live roles, suspensions with appeals, admin roles, account deletion (API and web page), session cleanup, local test accounts | ✅ |
 | Profile | Profiles created with the account, favourite genres, user search, public profiles hidden for suspended accounts, names for the administration, avatars stripped of metadata, genre popularity cached in Redis, the directory other modules read names and genres from | ✅ |
 | Social | Friend requests (mutual ones become a friendship), friends, blocking that ends the relation, block state for the profile screen, the graph other modules read friends and blocks from | ✅ |
@@ -178,5 +178,5 @@ tests and builds the Docker image on every push and pull request.
 
 - [`docs/adr`](docs/adr) — decisions specific to this .NET implementation
 - [`docs/api`](docs/api) — the API contract inherited from the original backend
-- [Original ADRs](https://github.com/dolek122/Songly-backend/tree/main/docs/adr) — the reasoning
-  behind the system's behaviour (in Polish)
+- [Original ADRs](https://github.com/dolek122/Songly-backend/tree/9e952524777f9d6087c8559632ab4314860a195b/docs/adr) — the reasoning
+  behind the system's behaviour (in Polish), as of the last commit before the original removed its `.md` files
