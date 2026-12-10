@@ -35,6 +35,16 @@ internal sealed class SpotifyApiException(HttpStatusCode upstreamStatus, string?
 internal sealed class InvalidAuthorizationCodeException()
     : ApiException(StatusCodes.Status400BadRequest, "INVALID_AUTHORIZATION_CODE", "Kod autoryzacyjny jest nieprawidłowy lub wygasł");
 
+/// <summary>
+/// The ticket from the redirect is unknown, used, expired, or from a connection started on another account
+/// (original ADR 0050). One code for all of them: for the right user each means the same — connect again.
+/// </summary>
+internal sealed class InvalidConnectTicketException()
+    : ApiException(
+        StatusCodes.Status400BadRequest,
+        "INVALID_CONNECT_TICKET",
+        "Nie udało się dokończyć połączenia ze Spotify. Link wygasł albo połączenie rozpoczęto na innym koncie — połącz jeszcze raz z aplikacji");
+
 internal sealed class InvalidOAuthStateException()
     : ApiException(StatusCodes.Status400BadRequest, "INVALID_OAUTH_STATE", "Parametr state jest nieprawidłowy lub wygasł");
 
