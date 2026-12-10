@@ -103,7 +103,9 @@ The repo uses Microsoft.Testing.Platform (`global.json`). Filter with
 - Rate limits (ADR 0014) are middleware: per client address on the public paths (a new anonymous
   endpoint that sends mail or checks a secret belongs in `RateLimitOptions.DefaultProtectedPaths`),
   per user on every write under `/api` by default. They are off in the shared test instance; a
-  test of a limit turns it on with `WithSettings`.
+  test of a limit turns it on with `WithSettings`. The shared instance also has a login limit per
+  address of 1000 and sends pushes inline (ADR 0017); `LoginLimitTests` and `PushQueueTests` turn
+  them back.
 - Periodic work is a `BackgroundService` with a `PeriodicTimer` on `TimeProvider`, a DI scope per
   run, a catch around every run (an escaping exception stops the whole host) and an `Enabled`
   switch, which the shared test instance turns off (ADR 0007).

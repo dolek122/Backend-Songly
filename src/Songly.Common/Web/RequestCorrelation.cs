@@ -10,6 +10,9 @@ namespace Songly.Common.Web;
 /// </remarks>
 public static class RequestCorrelation
 {
+    /// <summary>The log property the id goes under — for the scope a background worker reopens.</summary>
+    public const string LogProperty = RequestIdMiddleware.LogProperty;
+
     private static readonly AsyncLocal<string?> CurrentRequestId = new();
 
     /// <summary>The current request's id, or <c>null</c> outside a request.</summary>

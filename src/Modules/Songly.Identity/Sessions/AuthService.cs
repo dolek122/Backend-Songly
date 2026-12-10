@@ -24,6 +24,7 @@ internal sealed partial class AuthService(
     IDomainEvents events,
     ModuleTransaction transaction,
     TimeProvider time,
+    LoginAttemptLimiter loginLimit,
     ILogger<AuthService> logger)
 {
     /// <summary>
@@ -34,6 +35,19 @@ internal sealed partial class AuthService(
     /// </summary>
     public async Task<AuthTokensResponse> LoginAsync(LoginRequest request, CancellationToken cancellationToken)
     {
+        try
+        {
+            await loginLimit.RecordAttemptAsync(request.Email!);
+        }
+        catch (LoginRateLimitExceededException)
+        {
+            // Without a user id: recognising the account would put more in the log than spotting the attack
+            // needs — the counter and the request id are enough.
+            metrics.LoginThrottled();
+            LogLoginThrottled();
+            throw;
+        }
+
         var user = await db.Users.SingleOrDefaultAsync(u => u.Email == request.Email, cancellationToken);
         if (user is null)
         {
@@ -50,6 +64,7 @@ internal sealed partial class AuthService(
             throw new InvalidCredentialsException();
         }
 
+        await loginLimit.ResetAsync(request.Email!);
         metrics.LoginSucceeded();
         LogLoggedIn(user.Id);
         return await tokens.IssueForAsync(user.Id, cancellationToken);
@@ -215,6 +230,9 @@ internal sealed partial class AuthService(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "User {UserId} logged in")]
     private partial void LogLoggedIn(Guid userId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Login attempts limit exceeded for an address")]
+    private partial void LogLoginThrottled();
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed login ({Reason}), account: {UserId}")]
     private partial void LogFailedLogin(string reason, Guid? userId);

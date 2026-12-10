@@ -17,7 +17,7 @@ internal sealed partial class NotificationService(
     IProfileDirectory profiles,
     ISocialGraph socialGraph,
     ICommunityMembership communities,
-    PushNotifier push,
+    PushDelivery push,
     TimeProvider time,
     ILogger<NotificationService> logger)
 {
@@ -55,7 +55,7 @@ internal sealed partial class NotificationService(
         // ADR 0035, 0040), and one that failed to save does not either.
         if (created is not null)
         {
-            await push.NotifyAsync(created, cancellationToken);
+            await push.DeliverAsync(created, cancellationToken);
         }
     }
 

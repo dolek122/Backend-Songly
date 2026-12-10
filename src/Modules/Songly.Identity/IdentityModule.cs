@@ -47,6 +47,8 @@ public sealed class IdentityModule : IModule
             .ValidateOnStart();
         services.AddHostedService<SessionCleanupJob>();
 
+        services.AddOptions<LoginLimitOptions>().Bind(configuration.GetSection(LoginLimitOptions.Section));
+        services.AddScoped<LoginAttemptLimiter>();
         services.AddOptions<RegistrationOptions>().Bind(configuration.GetSection(RegistrationOptions.Section));
         services.AddScoped<RegistrationMailer>();
         services.AddScoped<RegistrationService>();

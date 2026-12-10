@@ -13,22 +13,31 @@ public sealed class RecordingPushSender(IPushSender inner) : IPushSender
 {
     private readonly ConcurrentDictionary<string, ConcurrentQueue<PushMessage>> _sent = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, bool> _unregistered = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TimeSpan> _delays = new(StringComparer.Ordinal);
 
-    public Task SendAsync(PushMessage message, CancellationToken cancellationToken)
+    public async Task SendAsync(PushMessage message, CancellationToken cancellationToken)
     {
         if (_unregistered.ContainsKey(message.Token))
         {
             throw new InvalidPushTokenException("FCM does not know this device");
         }
 
+        if (_delays.TryGetValue(message.Token, out var delay))
+        {
+            await Task.Delay(delay, cancellationToken);
+        }
+
         _sent.GetOrAdd(message.Token, _ => new ConcurrentQueue<PushMessage>()).Enqueue(message);
-        return inner.SendAsync(message, cancellationToken);
+        await inner.SendAsync(message, cancellationToken);
     }
 
     public IReadOnlyList<PushMessage> SentTo(string token) =>
         _sent.TryGetValue(token, out var pushes) ? pushes.ToList() : [];
 
     public void MarkUnregistered(string token) => _unregistered[token] = true;
+
+    /// <summary>A slow push server for this device — per token, so tests running in parallel do not slow down.</summary>
+    public void DelaySendsTo(string token, TimeSpan delay) => _delays[token] = delay;
 
     /// <summary>Wraps whatever the application registered as its push channel.</summary>
     public static void Install(IServiceCollection services)

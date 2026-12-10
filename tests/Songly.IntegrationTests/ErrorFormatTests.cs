@@ -182,6 +182,10 @@ public sealed class ErrorFormatTests(SonglyApiFactory factory)
     private static async Task<JsonElement> AssertError(HttpResponseMessage response, HttpStatusCode status, string code, string message)
     {
         Assert.Equal(status, response.StatusCode);
+
+        // Polish messages: in the original, the responses written outside MVC (401, 403, 429) came out as "?"
+        // without an explicit charset (ADR 0051).
+        Assert.Equal("utf-8", response.Content.Headers.ContentType?.CharSet);
         var error = await response.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
         Assert.Equal(code, error.GetProperty("code").GetString());
         Assert.Equal(message, error.GetProperty("message").GetString());

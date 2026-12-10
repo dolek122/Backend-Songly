@@ -23,4 +23,11 @@ public abstract class ApiException : Exception
 
     /// <summary>Stable, machine-readable error code (for example <c>INVALID_CREDENTIALS</c>).</summary>
     public string Code { get; }
+
+    /// <summary>
+    /// For a 429: in how many seconds the client may try again, sent as <c>Retry-After</c>; <see langword="null"/>
+    /// sends no header. Without it a client does not know when to come back and keeps trying — exactly what a
+    /// limit is there to stop (original ADR 0051).
+    /// </summary>
+    public virtual long? RetryAfterSeconds => null;
 }

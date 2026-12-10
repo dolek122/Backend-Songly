@@ -64,11 +64,11 @@ internal sealed class ProfileService(ProfileDbContext db, ISuspendedAccounts sus
     }
 
     /// <summary>
-    /// The fixed genre list, in the order of the schema's seed — which is what the original's
-    /// unordered query returned in practice.
+    /// The fixed genre list, alphabetically (original ADR 0051 — its query had no order at all, so its pages
+    /// could overlap), then by id so that pages never do.
     /// </summary>
     public Task<PagedResponse<GenreResponse>> ListGenresAsync(PageQuery page, CancellationToken cancellationToken) =>
-        db.Genres.AsNoTracking().OrderBy(genre => genre.Id).ToPageAsync(page, ToResponse, cancellationToken);
+        db.Genres.AsNoTracking().OrderBy(genre => genre.Name).ThenBy(genre => genre.Id).ToPageAsync(page, ToResponse, cancellationToken);
 
     /// <summary>Replaces the whole set. Every id must be a known genre, or nothing changes.</summary>
     public async Task SetFavoriteGenresAsync(Guid userId, IReadOnlySet<Guid> genreIds, CancellationToken cancellationToken)

@@ -66,6 +66,22 @@ public sealed partial class InfrastructureTests(SonglyApiFactory factory)
         Assert.Equal("Healthy", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
     }
 
+    /// <summary>
+    /// Only the database decides whether the instance takes traffic (original ADR 0051). Redis and the mail server
+    /// are fail-open — the application works without them — so a health check counting them would take a working
+    /// instance out of rotation whenever Redis hiccups.
+    /// </summary>
+    [Fact]
+    public async Task Health_does_not_depend_on_redis()
+    {
+        using var app = factory.WithSettings(("ConnectionStrings:Redis", "localhost:1,abortConnect=false"));
+        using var client = app.CreateClient();
+
+        var response = await client.GetAsync("/health", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
     [Fact]
     public async Task OpenApi_document_is_published()
     {
