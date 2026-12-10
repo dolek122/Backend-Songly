@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Songly.Common.Events;
+using Songly.Common.Persistence;
 using Songly.Identity.Contracts;
 using Songly.Identity.Domain;
 using Songly.Identity.Http;
@@ -40,8 +41,8 @@ internal sealed partial class AccountSuspensionService(
             throw new CannotSuspendSelfException();
         }
 
-        var target = await db.Users.SingleOrDefaultAsync(user => user.Id == targetUserId, cancellationToken)
-            ?? throw new AdminUserNotFoundException();
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var target = await LockedAsync(targetUserId, cancellationToken) ?? throw new AdminUserNotFoundException();
         if (target.IsAdmin)
         {
             throw new CannotSuspendAdminException();
@@ -51,6 +52,7 @@ internal sealed partial class AccountSuspensionService(
         var expiresAt = request.DurationDays is { } days ? now.AddDays(days) : (DateTimeOffset?)null;
         var wasActive = target.Suspend(request.Reason!, now, expiresAt);
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         metrics.Suspension("suspended");
         LogSuspended(targetUserId, requesterId, expiresAt is null);
@@ -72,8 +74,8 @@ internal sealed partial class AccountSuspensionService(
     /// </remarks>
     public async Task LiftAsync(Guid targetUserId, Guid requesterId, CancellationToken cancellationToken)
     {
-        var target = await db.Users.SingleOrDefaultAsync(user => user.Id == targetUserId, cancellationToken)
-            ?? throw new AdminUserNotFoundException();
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var target = await LockedAsync(targetUserId, cancellationToken) ?? throw new AdminUserNotFoundException();
         if (target.SuspendedAt is null)
         {
             return;
@@ -84,6 +86,7 @@ internal sealed partial class AccountSuspensionService(
         var acceptsAppeal = wasSuspended && target.HasPendingAppeal;
         target.LiftSuspension();
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         metrics.Suspension("lifted");
         LogLifted(targetUserId, requesterId, acceptsAppeal);
@@ -147,7 +150,8 @@ internal sealed partial class AccountSuspensionService(
     public async Task AppealAsync(Guid userId, SuspensionAppealRequest request, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
-        var user = await db.Users.SingleOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var user = await LockedAsync(userId, cancellationToken);
         if (user is null || !user.IsSuspendedAt(now))
         {
             throw new NoSuspensionToAppealException();
@@ -160,6 +164,7 @@ internal sealed partial class AccountSuspensionService(
 
         user.SubmitAppeal(request.Text!, now);
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         metrics.Suspension("appeal-submitted");
         LogAppealed(userId);
@@ -172,7 +177,8 @@ internal sealed partial class AccountSuspensionService(
     /// </summary>
     public async Task RejectAppealAsync(Guid targetUserId, Guid requesterId, CancellationToken cancellationToken)
     {
-        var target = await db.Users.SingleOrDefaultAsync(user => user.Id == targetUserId, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var target = await LockedAsync(targetUserId, cancellationToken);
         var now = time.GetUtcNow();
         if (target is null || !target.IsSuspendedAt(now) || !target.HasPendingAppeal)
         {
@@ -181,11 +187,21 @@ internal sealed partial class AccountSuspensionService(
 
         target.RejectAppeal();
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         metrics.Suspension("appeal-rejected");
         LogAppealRejected(targetUserId, requesterId);
         await events.PublishAsync(new UserSuspensionAppealRejected(targetUserId, requesterId, now), cancellationToken);
     }
+
+    /// <summary>
+    /// The account, locked until the transaction ends (original ADR 0052). Every decision here checks the
+    /// suspension's state and then changes it; without the lock three appeals sent at once all saw "no appeal
+    /// yet" and more than one was accepted. With it the second waits, sees the appeal, and gets the 409 a second
+    /// click would. Reads without the lock — the token check on every request — do not wait for it.
+    /// </summary>
+    private Task<User?> LockedAsync(Guid userId, CancellationToken cancellationToken) =>
+        db.Users.Where(user => user.Id == userId).ForNoKeyUpdate().SingleOrDefaultAsync(cancellationToken);
 
     private static AppealStatus? ToApi(SuspensionAppealStatus? status) => status switch
     {

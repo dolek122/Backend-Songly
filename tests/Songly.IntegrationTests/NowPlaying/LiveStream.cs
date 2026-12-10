@@ -61,6 +61,20 @@ internal sealed class LiveStream : IAsyncDisposable
         return !_events.Reader.TryPeek(out _);
     }
 
+    /// <summary>True when the server ended the stream within the time.</summary>
+    public async Task<bool> EndsWithinAsync(TimeSpan time)
+    {
+        try
+        {
+            await _reading.WaitAsync(time, TestContext.Current.CancellationToken);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _stop.CancelAsync();

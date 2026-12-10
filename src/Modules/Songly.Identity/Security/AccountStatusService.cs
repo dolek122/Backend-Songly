@@ -11,7 +11,11 @@ namespace Songly.Identity.Security;
 /// </summary>
 internal sealed class AccountStatusService(IdentityDbContext db, TimeProvider time)
 {
-    public async Task<AccountStatus> StatusOfAsync(Guid userId, CancellationToken cancellationToken)
+    /// <summary>
+    /// <see langword="null"/> when the account is gone: the token was issued before it was deleted
+    /// (original ADR 0052), and authentication then treats it like any invalid token.
+    /// </summary>
+    public async Task<AccountStatus?> StatusOfAsync(Guid userId, CancellationToken cancellationToken)
     {
         var row = await db.Users
             .Where(user => user.Id == userId)
@@ -19,7 +23,7 @@ internal sealed class AccountStatusService(IdentityDbContext db, TimeProvider ti
             .SingleOrDefaultAsync(cancellationToken);
 
         return row is null
-            ? AccountStatus.Unknown
+            ? null
             : new AccountStatus(row.IsAdmin, User.IsSuspended(row.SuspendedAt, row.SuspensionExpiresAt, time.GetUtcNow()));
     }
 }
