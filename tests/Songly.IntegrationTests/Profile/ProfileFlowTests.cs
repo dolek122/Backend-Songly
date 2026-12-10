@@ -65,7 +65,7 @@ public sealed class ProfileFlowTests(SonglyApiFactory factory)
         Assert.Equal(HttpStatusCode.NoContent, (await _client.PutJsonAsync("/api/v1/profiles/me/genres", new { genreIds = new[] { first, second, first } }, user.Token)).StatusCode);
 
         var favourites = await Json(await _client.GetAsync("/api/v1/profiles/me/genres", user.Token));
-        Assert.Equal([first, second], favourites.EnumerateArray().Select(g => g.GetProperty("id").GetGuid()).Order());
+        Assert.Equal(new[] { first, second }.Order(), favourites.EnumerateArray().Select(g => g.GetProperty("id").GetGuid()).Order());
 
         await (await _client.PutJsonAsync("/api/v1/profiles/me/genres", new { genreIds = new[] { first, Guid.NewGuid() } }, user.Token))
             .ReadErrorAsync(HttpStatusCode.BadRequest, "UNKNOWN_GENRE");
